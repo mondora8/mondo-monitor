@@ -1,0 +1,2 @@
+<!-- Debug builds only: lets a test phone reach a development server without HTTPS. -->
+<network-security-config><base-config cleartextTrafficPermitted="true" /></network-security-config>

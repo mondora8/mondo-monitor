@@ -1,0 +1,6 @@
+**/node_modules
+**/dist
+**/.env
+**/.s3data
+android
+.git
