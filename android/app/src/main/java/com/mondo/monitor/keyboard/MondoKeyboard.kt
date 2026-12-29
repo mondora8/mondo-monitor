@@ -135,7 +135,7 @@ class MondoKeyboard : InputMethodService() {
         keys.addView(last)
     }
 
-    private fun row() = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+    private fun row() = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; isBaselineAligned = false }
 
     @SuppressLint("ClickableViewAccessibility")
     private fun LinearLayout.key(

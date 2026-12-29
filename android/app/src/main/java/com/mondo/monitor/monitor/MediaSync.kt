@@ -121,14 +121,15 @@ class MediaSync(private val engine: Engine) {
     }
 
     private fun thumbnail(m: MediaItem): ByteArray? {
-        val bmp = runCatching {
-            if (Build.VERSION.SDK_INT >= 29) resolver.loadThumbnail(m.uri, Size(512, 512), null)
-            else if (m.video) MediaMetadataRetriever().run { try { setDataSource(engine.ctx, m.uri); frameAtTime } finally { release() } }
-            else decodeSmall(m.uri)
-        }.getOrNull() ?: return null
+        val ready = if (Build.VERSION.SDK_INT >= 29) runCatching { resolver.loadThumbnail(m.uri, Size(512, 512), null) }.getOrNull() else null
+        val bmp = ready ?: runCatching { if (m.video) firstFrame(m.uri) else decodeSmall(m.uri) }.getOrNull() ?: return null
         val scale = 512f / maxOf(bmp.width, bmp.height)
         val small = if (scale < 1) Bitmap.createScaledBitmap(bmp, (bmp.width * scale).toInt().coerceAtLeast(1), (bmp.height * scale).toInt().coerceAtLeast(1), true) else bmp
         return ByteArrayOutputStream().also { small.compress(Bitmap.CompressFormat.JPEG, 80, it) }.toByteArray()
+    }
+
+    private fun firstFrame(uri: Uri): Bitmap? = MediaMetadataRetriever().run {
+        try { setDataSource(engine.ctx, uri); frameAtTime } finally { release() }
     }
 
     private fun decodeSmall(uri: Uri): Bitmap? {

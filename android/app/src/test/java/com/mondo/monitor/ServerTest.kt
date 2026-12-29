@@ -8,6 +8,8 @@ import android.os.Looper
 import android.os.Process
 import android.provider.Settings
 import androidx.test.core.app.ApplicationProvider
+import androidx.work.Configuration
+import androidx.work.WorkManager
 import com.mondo.monitor.core.AesVault
 import com.mondo.monitor.core.ApiException
 import com.mondo.monitor.core.Engine
@@ -42,15 +44,18 @@ import org.junit.Assume.assumeNotNull
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
 
 /**
  * Runs the app's real engine against a real backend. Skipped unless MONDO_TEST_SERVER is set:
  *   MONDO_TEST_SERVER="http://localhost:8080 owner@example.com password" ./gradlew testDebugUnitTest
  */
 @RunWith(RobolectricTestRunner::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(application = Application::class, sdk = [35])
 class ServerTest {
     private val ctx: Context = ApplicationProvider.getApplicationContext()
@@ -82,6 +87,7 @@ class ServerTest {
         base = b
         token = admin("POST", "/auth/login", """{"email":"$email","password":"$password"}""").s("accessToken")
         createChannel(ctx)
+        runCatching { WorkManager.initialize(ctx, Configuration.Builder().build()) }
         allow()
         val key = SecretKeySpec(ByteArray(32) { it.toByte() }, "AES")
         engine = Engine(ctx, AesVault { key }, runService = false)
@@ -150,5 +156,25 @@ class ServerTest {
         engine.sync()
         assertEquals("inactive", device().s("monitoring"))
         try { engine.enroll(base, "WRONG-CODE2"); error("accepted") } catch (e: ApiException) { assertEquals("bad_code", e.code) }
+    }
+
+    @Test fun `new photos are uploaded once, older ones are left alone`() = runBlocking {
+        FakeMedia.rows.clear()
+        Robolectric.setupContentProvider(FakeMedia::class.java, "media")
+        val now = System.currentTimeMillis() / 1000
+        engine.activate(Features(gallery = true), false)
+        FakeMedia.rows += longArrayOf(1, now - 9_999)
+        FakeMedia.rows += longArrayOf(2, now + 1)
+        engine.media.run()
+        val list = admin("GET", "/devices/${engine.store.deviceId}/media").jsonObject["items"]!!.jsonArray
+        assertEquals(listOf("photo-2.jpg"), list.map { it.s("name") })
+        val url = admin("GET", "/media/${list[0].s("id")}/original").s("url")
+        val stored = http.newCall(Request.Builder().url(url).build()).execute().use { it.body.bytes() }
+        assertTrue(FakeMedia.jpeg.contentEquals(stored))
+        assertEquals(emptyList<Any>(), engine.media.pending())
+
+        shadowOf(ctx as Application).denyPermissions(P.READ_MEDIA_IMAGES, P.READ_MEDIA_VIDEO)
+        FakeMedia.rows += longArrayOf(3, now + 2)
+        assertEquals("revoked means nothing is read", emptyList<Any>(), engine.media.pending())
     }
 }

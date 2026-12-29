@@ -143,6 +143,11 @@ private fun BigButton(text: String, enabled: Boolean, onClick: () -> Unit) = But
     onClick, Modifier.fillMaxWidth().heightIn(min = 64.dp), enabled, RoundedCornerShape(14.dp),
 ) { Text(text, style = type.titleLarge, textAlign = TextAlign.Center) }
 
+@Composable
+private fun Secondary(onClick: () -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true, content: @Composable () -> Unit) = OutlinedButton(
+    onClick, modifier, enabled, colors = ButtonDefaults.outlinedButtonColors(contentColor = colors.primary), border = BorderStroke(1.dp, colors.outline),
+) { content() }
+
 private fun ago(ms: Long) = if (ms == 0L) "Not yet" else if (System.currentTimeMillis() - ms < 60_000) "Just now" else DateUtils.getRelativeTimeSpanString(ms).toString()
 
 // ---- registration
@@ -212,10 +217,10 @@ private fun Home(s: UiState, a: Actions) = Page(s, null) {
         }
     }
     if (s.consent != null) {
-        OutlinedButton({ a.sync() }, Modifier.fillMaxWidth().heightIn(min = 48.dp), !s.busy) { Text(if (s.busy) "Syncing…" else "Sync now") }
-        OutlinedButton({ a.go(Screen.MESSAGE) }, Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text("Write to your administrator") }
+        Secondary({ a.sync() }, Modifier.fillMaxWidth().heightIn(min = 48.dp), !s.busy) { Text(if (s.busy) "Syncing…" else "Sync now") }
+        Secondary({ a.go(Screen.MESSAGE) }, Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text("Write to your administrator") }
     }
-    OutlinedButton({ a.go(Screen.DATA) }, Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text("Your collected data") }
+    Secondary({ a.go(Screen.DATA) }, Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text("Your collected data") }
     if (s.consent != null) Button({ stopping = true }, Modifier.fillMaxWidth().heightIn(min = 52.dp), !s.busy, colors = ButtonDefaults.buttonColors(colors.error, colors.onError)) { Text("Stop monitoring", style = type.titleMedium) }
     if (stopping) Ask("Stop monitoring?", "Collection ends immediately and your administrator is told. What was already collected stays until you delete it under “Your collected data”.", "Stop monitoring", { stopping = false }) { a.stop() }
 }
@@ -256,7 +261,7 @@ private fun Line(name: String, state: String, ok: Boolean, action: String?, onAc
             Text(name, style = type.titleSmall.copy(fontSize = type.bodyLarge.fontSize))
             Text(state, style = type.bodyMedium, color = if (ok) colors.good else colors.error)
         }
-        if (action != null) { Spacer(Modifier.width(8.dp)); OutlinedButton(onAction) { Text(action) } }
+        if (action != null) { Spacer(Modifier.width(8.dp)); Secondary(onAction) { Text(action) } }
     }
 }
 
@@ -351,8 +356,8 @@ private fun Data(s: UiState, a: Actions) = Page(s, "Your collected data", { a.go
         Fact("Photos and videos", d?.gallery?.toString() ?: "–")
         Fact("Typed texts", d?.text?.toString() ?: "–")
     }
-    OutlinedButton({ ask = "delete" }, Modifier.fillMaxWidth().heightIn(min = 48.dp), !s.busy) { Text("Delete everything collected", color = colors.error) }
-    OutlinedButton({ ask = "unregister" }, Modifier.fillMaxWidth().heightIn(min = 48.dp), !s.busy) { Text("Unregister this phone", color = colors.error) }
+    Secondary({ ask = "delete" }, Modifier.fillMaxWidth().heightIn(min = 48.dp), !s.busy) { Text("Delete everything collected", color = colors.error) }
+    Secondary({ ask = "unregister" }, Modifier.fillMaxWidth().heightIn(min = 48.dp), !s.busy) { Text("Unregister this phone", color = colors.error) }
     Spacer(Modifier.height(8.dp))
     Text("The record of when you agreed and when you stopped is kept as proof, also after deletion.", style = type.bodyMedium, color = colors.onSurfaceVariant)
     if (ask == "delete") Ask("Delete everything collected?", "All data about this phone is removed from the server, including uploaded photos and videos. This cannot be undone." + if (s.consent != null) " Monitoring stays on, and new data will be collected." else "", "Delete", { ask = "" }) { a.deleteCollected() }

@@ -228,8 +228,8 @@ class Engine(val ctx: Context, vault: Vault, private val runService: Boolean = t
         fun dayOf(ms: Long, zone: ZoneId = ZoneId.systemDefault()) = Instant.ofEpochMilli(ms).atZone(zone).toLocalDate().toString()
 
         fun normaliseServer(input: String): String {
-            val s = input.trim().trimEnd('/')
-            val url = if ("://" in s) s else "https://$s"
+            val s = input.trim()
+            val url = (if ("://" in s) s else "https://$s").trimEnd('/')
             val ok = url.startsWith("https://") || (BuildConfig.DEBUG && url.startsWith("http://"))
             if (!ok) throw IllegalArgumentException("The server address must start with https://")
             if (runCatching { java.net.URI(url).host }.getOrNull() == null) throw IllegalArgumentException("This is not a valid server address")

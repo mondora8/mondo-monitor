@@ -61,7 +61,8 @@ class ScreenTest {
 
     @Test fun register() {
         show("a-register", home.copy(screen = Screen.REGISTER))
-        rule.onNodeWithText("Register this phone", useUnmergedTree = false).assertExists()
+        rule.onNodeWithText("Server address").assertIsDisplayed()
+        rule.onNodeWithText("Google Pixel 9").assertIsDisplayed()
     }
 
     @Test fun off() {
@@ -95,7 +96,7 @@ class ScreenTest {
         show("a-consent", home.copy(screen = Screen.CONSENT))
         rule.onNodeWithText("I agree, start monitoring").assertIsNotEnabled()
         rule.onNodeWithText("Location").performClick()
-        rule.onNodeWithText("I agree, start monitoring").assertIsEnabled().performClick()
+        rule.onNodeWithText("I agree, start monitoring").performScrollTo().assertIsEnabled().performClick()
         assertEquals(listOf("agree ${Features(location = true)}"), log)
     }
 
