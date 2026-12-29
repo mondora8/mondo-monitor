@@ -75,7 +75,7 @@ Debug builds may use `http://` for local testing. Release builds only accept `ht
 
 1. Create a Vercel project from this repository.
 2. Under Storage, create a **private** Blob store and a Postgres database (Neon), and connect both to the project. That sets `BLOB_READ_WRITE_TOKEN` and `DATABASE_URL`.
-3. Add these variables for Production: `NODE_ENV=production` is set by Vercel itself; add `JWT_SECRET`, `DATA_ENCRYPTION_KEY`, `CRON_SECRET`, `SETUP_TOKEN` (random values), `CHECKIN_SEC=60`, and on a free plan `MAX_STORAGE_MB`, `MAX_UPLOADS_PER_MONTH` and `MAX_MEDIA_MB`.
+3. Add these variables for Production: `JWT_SECRET`, `DATA_ENCRYPTION_KEY`, `CRON_SECRET`, `SETUP_TOKEN` (random values), `CHECKIN_SEC=60`, and on a free plan `MAX_STORAGE_MB`, `MAX_UPLOADS_PER_MONTH` and `MAX_MEDIA_MB`.
 4. Deploy, then open `https://<your address>/setup#<SETUP_TOKEN>` and create the owner account. The link works once.
 
 Keep a copy of `DATA_ENCRYPTION_KEY` somewhere safe. Without it the stored data cannot be read. Vercel's free Hobby plan is for personal, non-commercial use.
