@@ -2,6 +2,7 @@
 import { Router } from 'express';
 import { z } from 'zod';
 import { config } from '../config.js';
+import { background } from '../background.js';
 import { one, q } from '../db.js';
 import { decrypt, encrypt, hashEnrollmentCode, newEnrollmentCode } from '../crypto.js';
 import { requireRole } from '../auth.js';
@@ -9,7 +10,7 @@ import { ApiError, notFound, parse } from '../errors.js';
 import { audit } from '../records.js';
 import { broadcast, dropDevice, sendToDevice } from '../realtime.js';
 import { drainDeletions, queueDeletion, viewUrl } from '../storage.js';
-import { CATEGORIES, currentConsent, deleteData, pushConfig } from '../device-state.js';
+import { CATEGORIES, currentConsent, deleteData, pushConfig, sweepOffline } from '../device-state.js';
 
 export const devices = Router();
 export const misc = Router();
@@ -53,7 +54,8 @@ devices.patch('/:id', admin, async (req, res) => {
 
 devices.post('/:id/sync', admin, async (req, res) => {
   const d = await load(req);
-  if (!sendToDevice(d.id, { type: 'sync' })) throw new ApiError(409, 'offline', 'The device is not connected right now');
+  if (config.checkInSec) await q('update devices set sync_requested_at = now() where id = $1', [d.id]);
+  else if (!sendToDevice(d.id, { type: 'sync' })) throw new ApiError(409, 'offline', 'The device is not connected right now');
   await audit(req, 'device.sync_requested', { device: d.id });
   res.status(202).json({ ok: true });
 });
@@ -64,7 +66,7 @@ devices.delete('/:id', owner, async (req, res) => {
   await q('delete from devices where id = $1', [d.id]);
   dropDevice(d.id);
   await audit(req, 'device.deleted', { device: d.id });
-  drainDeletions().catch((e) => console.error(e));
+  background(drainDeletions());
   broadcast('devices', d.id);
   res.status(204).end();
 });
@@ -73,7 +75,7 @@ devices.delete('/:id/data', owner, async (req, res) => {
   const category = parse(z.enum(['all', ...CATEGORIES]), req.query.category);
   await deleteData(d.id, category);
   await audit(req, 'data.deleted', { device: d.id, detail: { category, by: 'admin' } });
-  drainDeletions().catch((e) => console.error(e));
+  background(drainDeletions());
   res.status(204).end();
 });
 
@@ -170,7 +172,7 @@ misc.delete('/media/:id', admin, async (req, res) => {
   await queueDeletion([m.object_key, m.thumb_key]);
   await q('delete from media where id = $1', [m.id]);
   await audit(req, 'media.deleted', { device: m.device_id, detail: { media: m.id } });
-  drainDeletions().catch((e) => console.error(e));
+  background(drainDeletions());
   broadcast('gallery', m.device_id);
   res.status(204).end();
 });
@@ -221,4 +223,16 @@ misc.get('/audit', owner, async (req, res) => {
   res.json(await q(`select id, actor_type as "actorType", actor_label as "actor", action, device_id as "deviceId", detail, ip, at
      from audit_logs where ($1::bigint is null or id < $1) order by id desc limit $2`, [p.before, p.limit]));
 });
-misc.get('/settings', viewer, (_req, res) => res.json({ mapsKey: config.mapsKey, retentionDays: config.retentionDays }));
+misc.get('/settings', viewer, (_req, res) => res.json({ mapsKey: config.mapsKey, retentionDays: config.retentionDays, live: !config.checkInSec }));
+
+/** For dashboards on hosts without WebSockets: what changed since the last question. */
+misc.get('/changes', viewer, async (req, res) => {
+  const { after } = parse(z.object({ after: z.coerce.number().int().min(0).optional() }), req.query);
+  await sweepOffline(config.offlineAfterSec);
+  // Ids are handed out before rows become visible. Waiting a second keeps a slow one from being skipped.
+  const settled = "at < clock_timestamp() - interval '1 second'";
+  if (after === undefined) return res.json({ cursor: (await one(`select coalesce(max(id), 0) as id from changes where ${settled}`)).id, changes: [] });
+  const rows = await q(`select id, topic, device_id as "deviceId", extra from changes where id > $1 and ${settled} order by id limit 500`, [after]);
+  const unique = new Map(rows.map(({ id, extra, ...c }) => [JSON.stringify([c, extra]), { ...c, ...extra }]));
+  res.json({ cursor: rows.at(-1)?.id ?? after, changes: [...unique.values()] });
+});

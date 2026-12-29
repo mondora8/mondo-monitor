@@ -6,6 +6,8 @@ import { fileURLToPath } from 'node:url';
 import { config } from './config.js';
 import { pool } from './db.js';
 import { ApiError } from './errors.js';
+import { sha256 } from './crypto.js';
+import { housekeeping } from './jobs.js';
 import { auth, users } from './routes/auth.js';
 import { device } from './routes/device.js';
 import { devices, misc } from './routes/devices.js';
@@ -22,7 +24,7 @@ export function createApp() {
     next();
   });
 
-  const s3 = config.s3.publicEndpoint ? new URL(config.s3.publicEndpoint).origin : 'https://*.amazonaws.com';
+  const s3 = config.blob ? 'https://*.private.blob.vercel-storage.com' : config.s3.publicEndpoint ? new URL(config.s3.publicEndpoint).origin : 'https://*.amazonaws.com';
   const google = ['https://*.googleapis.com', 'https://*.gstatic.com', 'https://*.google.com', 'https://*.googleusercontent.com'];
   app.use(helmet({
     contentSecurityPolicy: {
@@ -46,6 +48,12 @@ export function createApp() {
   app.use(express.json({ limit: '4mb' }), cookieParser());
 
   app.use('/api', (_req, res, next) => { res.set('Cache-Control', 'no-store'); next(); });
+  // Vercel calls this once a day with the secret; other hosts run the same work on a timer.
+  app.get('/api/cron/daily', async (req, res) => {
+    if (!config.cronSecret || sha256(req.get('authorization') || '') !== sha256(`Bearer ${config.cronSecret}`)) throw new ApiError(401, 'unauthorized');
+    await housekeeping();
+    res.json({ ok: true });
+  });
   app.use('/api/auth', auth);
   app.use('/api/users', users);
   app.use('/api/device', device);

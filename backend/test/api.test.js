@@ -164,7 +164,7 @@ test('turning gallery off mid-upload removes the file', async () => {
   assert.equal(await one('select 1 from media where device_id = $1', [d.id]), undefined);
   await until(async () => !(await one("select 1 from storage_deletions where key like $1 and deleted_at is null", [`devices/${d.id}/%`])));
   // A second pass after the links expire catches a late upload, then clears the queue.
-  const late = await one('select key from storage_deletions where key like $1', [`devices/${d.id}/%original`]);
+  const late = await one('select key from storage_deletions where key like $1', [`devices/${d.id}/%original%`]);
   await fetch(init.original.url, { method: 'PUT', body: 'abc', headers: { 'content-type': 'image/jpeg' } });
   assert.equal(await objectSize(late.key), 3);
   await q("update storage_deletions set queued_at = now() - interval '2 hours'");

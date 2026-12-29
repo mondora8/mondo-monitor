@@ -48,7 +48,13 @@ fun monitoringState(consent: Features?, p: Permissions): Monitoring {
 }
 
 @Serializable
-data class DeviceConfig(val locationIntervalSec: Int = 300, val syncOriginalMedia: Boolean = true)
+data class DeviceConfig(
+    val locationIntervalSec: Int = 300, val syncOriginalMedia: Boolean = true,
+    /** Above 0: the server's host has no WebSockets, so the phone checks in this often while in use. */
+    val checkInSec: Int = 0,
+    /** The same with the screen off. */
+    val idleCheckInSec: Int = 1200,
+)
 
 @Serializable
 data class Summary(val activity: Int = 0, val text: Int = 0, val gallery: Int = 0, val location: Int = 0)

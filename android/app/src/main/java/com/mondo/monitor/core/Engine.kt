@@ -20,6 +20,8 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonObjectBuilder
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.decodeFromJsonElement
@@ -202,9 +204,22 @@ class Engine(val ctx: Context, vault: Vault, private val runService: Boolean = t
         touch()
     }
 
-    suspend fun reportStatus() {
-        val r = api.call("POST", "/status", status())
+    val checksIn get() = store.config.checkInSec > 0
+
+    @Volatile private var checkedInAt = 0L
+
+    /** True when the live link has not been in touch for an idle interval, so background work should be. */
+    fun checkInDue() = System.currentTimeMillis() - checkedInAt > (store.config.idleCheckInSec - 60) * 1000L
+
+    /**
+     * [nextSec] promises the next check-in, which is what "online" means on servers without a live connection.
+     * Returns true when the administrator asked for the latest data.
+     */
+    suspend fun reportStatus(nextSec: Int? = null): Boolean {
+        val r = api.call("POST", "/status", JsonObject(status() + (nextSec?.let { mapOf("nextSec" to JsonPrimitive(it)) } ?: emptyMap())))
+        if (nextSec != null) checkedInAt = System.currentTimeMillis()
         r["config"]?.let { applyConfig(json.decodeFromJsonElement(it)) }
+        return (r["sync"] as? JsonPrimitive)?.booleanOrNull == true
     }
 
     fun applyConfig(c: DeviceConfig) {

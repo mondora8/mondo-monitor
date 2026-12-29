@@ -1,4 +1,5 @@
 import { randomBytes } from 'node:crypto';
+import { createServer } from 'node:http';
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -15,12 +16,20 @@ Object.assign(process.env, {
   JWT_SECRET: randomBytes(32).toString('base64'), DATA_ENCRYPTION_KEY: randomBytes(32).toString('base64'),
   S3_BUCKET: 'media', S3_ENDPOINT: `http://127.0.0.1:${port}`, S3_FORCE_PATH_STYLE: 'true',
   AWS_ACCESS_KEY_ID: 'S3RVER', AWS_SECRET_ACCESS_KEY: 'S3RVER',
-  BOOTSTRAP_OWNER_EMAIL: 'owner@example.com', BOOTSTRAP_OWNER_PASSWORD: 'correct horse battery', OFFLINE_AFTER_SEC: '2',
+  ...(!process.env.CHECKIN_SEC && { BOOTSTRAP_OWNER_EMAIL: 'owner@example.com', BOOTSTRAP_OWNER_PASSWORD: 'correct horse battery' }), OFFLINE_AFTER_SEC: '2',
 });
 const db = await import('../src/db.js');
 await db.pool.query('drop schema public cascade; create schema public');
 const { start } = await import('../src/server.js');
-const server = await start(0);
+// Hosted mode is tested the way Vercel runs it: the request handler alone, with no timers and no WebSocket.
+async function handlerOnly() {
+  await db.migrate();
+  const { default: handler } = await import('../../api/index.mjs');
+  const http = createServer(handler);
+  await new Promise((r) => http.listen(0, r));
+  return { port: http.address().port, async stop() { http.closeAllConnections(); http.close(); await db.pool.end(); } };
+}
+const server = process.env.CHECKIN_SEC ? await handlerOnly() : await start(0);
 export const base = `http://127.0.0.1:${server.port}`;
 export const { q, one } = db;
 export const stop = async () => { await server.stop(); await s3.close(); };

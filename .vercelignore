@@ -1,0 +1,6 @@
+android
+docs
+backend/test
+backend/.s3data
+**/node_modules
+**/.env

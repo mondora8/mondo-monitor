@@ -6,7 +6,7 @@ import { DeviceClient } from './device-client.js';
 const [server, code] = process.argv.slice(2);
 if (!server || !code) { console.error('Usage: npm run simulate -- <server address> <registration code>'); process.exit(1); }
 const d = new DeviceClient(server.replace(/\/$/, ''));
-await d.enroll(code, { manufacturer: 'Simulated', model: 'Phone' });
+const { config } = await d.enroll(code, { manufacturer: 'Simulated', model: 'Phone' });
 const perms = { activity: true, text: true, gallery: 'full', location: 'precise' };
 await d.consent({ activity: true, text: true, gallery: true, location: true }, perms);
 
@@ -41,6 +41,16 @@ for (let i = 0; i < 6; i++) {
     await sharp(svg(1200)).jpeg().toBuffer(), await sharp(svg(400)).jpeg().toBuffer());
 }
 let interval = 300;
+if (config.checkInSec) {
+  // Hosts without WebSockets: check in, and take settings and sync requests from the answer.
+  for (;;) {
+    const r = await d.checkIn({ battery: 78, charging: false, permissions: perms }, config.checkInSec);
+    interval = r.config.locationIntervalSec;
+    if (r.sync) { await d.sync([step()]); console.log('Sync requested by the dashboard'); }
+    console.log('Checked in. Press Ctrl+C to go offline.');
+    await new Promise((f) => setTimeout(f, config.checkInSec * 1000));
+  }
+}
 const send = () => d.status({ battery: 78, charging: false, permissions: perms });
 await d.connect((m) => {
   if (m.type === 'config') { interval = m.config.locationIntervalSec; console.log('Location interval is now', interval, 's'); }

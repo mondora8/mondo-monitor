@@ -119,7 +119,7 @@ export function DeviceDetail() {
   return (
     <Page title={d?.name || 'Device'} actions={d && canManage(me) && <>
       <button className="btn" onClick={() => setAsk('rename')}>Rename</button>
-      <button className="btn" disabled={!d.online || d.monitoring === 'inactive'} onClick={() => api('POST', `/devices/${id}/sync`).then(() => setMsg('Asked the phone to send its latest data.'), (e) => setMsg(e.message))}>
+      <button className="btn" disabled={!d.online || d.monitoring === 'inactive'} onClick={() => api('POST', `/devices/${id}/sync`).then(() => setMsg('Asked the phone to send its latest data. It can take a while if its screen is off.'), (e) => setMsg(e.message))}>
         <RefreshCw size={16} aria-hidden />Sync now</button></>}>
       <Link to="/devices" className="mb-4 inline-flex items-center gap-1.5 text-muted hover:text-ink"><ArrowLeft size={16} aria-hidden />All devices</Link>
       {msg && <p role="status" className="mb-4 rounded-lg bg-soft px-3.5 py-2.5">{msg}</p>}

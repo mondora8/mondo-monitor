@@ -1,6 +1,6 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link } from 'react-router';
-import { Images, MapPin, Play, ShieldAlert, Square, Wifi, WifiOff } from 'lucide-react';
+import { HardDrive, Images, MapPin, Play, ShieldAlert, Square, Wifi, WifiOff } from 'lucide-react';
 import { api, get, type Notice } from '../api';
 import { ago, canManage, dateTime, Empty, Load, Page, useMe } from '../ui';
 
@@ -14,10 +14,11 @@ export function describe(n: Notice) {
     case 'permissions_revoked': return `revoked permission: ${n.detail.split(',').map((f) => NAMES[f] || f).join(', ')}`;
     case 'monitoring_started': return 'started monitoring';
     case 'monitoring_stopped': return 'stopped monitoring';
+    case 'storage_full': return 'could not upload: the server’s media storage limit is reached';
     default: return n.type;
   }
 }
-const ICON: Record<string, typeof Wifi> = { device_offline: WifiOff, device_online: Wifi, media_uploaded: Images, location_update: MapPin, permissions_revoked: ShieldAlert, monitoring_started: Play, monitoring_stopped: Square };
+const ICON: Record<string, typeof Wifi> = { device_offline: WifiOff, device_online: Wifi, media_uploaded: Images, location_update: MapPin, permissions_revoked: ShieldAlert, monitoring_started: Play, monitoring_stopped: Square, storage_full: HardDrive };
 
 export function Notifications() {
   const qc = useQueryClient(), me = useMe();
@@ -30,7 +31,7 @@ export function Notifications() {
       <Load q={q}>{!q.data?.length ? <Empty title="No notifications yet"><p>You will hear about phones going offline, new media, location updates and revoked permissions.</p></Empty> : (
         <ul className="card divide-y divide-line">
           {q.data.map((n) => {
-            const Icon = ICON[n.type] || Wifi, bad = n.type === 'permissions_revoked' || n.type === 'device_offline';
+            const Icon = ICON[n.type] || Wifi, bad = n.type === 'permissions_revoked' || n.type === 'device_offline' || n.type === 'storage_full';
             return <li key={n.id}><Link to={link(n)} onClick={() => { if (!n.read) read([n.id]); }} className="flex items-center gap-4 px-5 py-3 hover:bg-soft">
               <Icon size={19} aria-hidden className={`shrink-0 ${bad ? 'text-warn' : 'text-muted'}`} />
               <span className={`min-w-0 flex-1 ${n.read ? '' : 'font-semibold'}`}>{n.deviceName} {describe(n)}{!n.read && <span className="sr-only"> (unread)</span>}</span>

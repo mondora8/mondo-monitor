@@ -7,7 +7,7 @@ import { attachRealtime } from './realtime.js';
 import { applyStatus, sweepOffline } from './device-state.js';
 import { statusSchema } from './routes/device.js';
 import { parse } from './errors.js';
-import { drainDeletions, queueDeletion } from './storage.js';
+import { housekeeping } from './jobs.js';
 
 async function bootstrapOwner() {
   if (!config.ownerEmail || !config.ownerPassword) return;
@@ -16,22 +16,6 @@ async function bootstrapOwner() {
   await q(`insert into admins (email, name_enc, password_hash, role) values ($1,$2,$3,'owner')`,
     [config.ownerEmail.trim().toLowerCase(), encrypt('Owner'), await hashPassword(config.ownerPassword)]);
   console.log('Created the first owner account.');
-}
-
-export async function applyRetention() {
-  if (config.retentionDays <= 0) return;
-  const d = [config.retentionDays];
-  const old = "< now() - make_interval(days => $1)";
-  await q(`delete from locations where at ${old}`, d);
-  await q(`delete from text_entries where at ${old}`, d);
-  await q(`delete from activity_events where at ${old}`, d);
-  await q(`delete from usage_sessions where started_at ${old}`, d);
-  await q(`delete from notifications where at ${old}`, d);
-  const media = await q(`delete from media where coalesce(uploaded_at, created_at) ${old}
-      or (status = 'pending' and created_at < now() - interval '7 days') returning object_key, thumb_key`, d);
-  if (media.length) await queueDeletion(media.flatMap((m) => [m.object_key, m.thumb_key]));
-  await q('delete from refresh_tokens where expires_at < now()');
-  await q("delete from enrollment_codes where expires_at < now() - interval '1 day'");
 }
 
 export async function start(port = config.port) {
@@ -44,9 +28,9 @@ export async function start(port = config.port) {
   const guard = (fn) => () => fn().catch((e) => console.error('background job failed:', e.message));
   const timers = [
     setInterval(guard(() => sweepOffline(config.offlineAfterSec)), Math.min(15, config.offlineAfterSec / 2) * 1000),
-    setInterval(guard(async () => { await applyRetention(); await drainDeletions(); }), 3600e3),
+    setInterval(guard(housekeeping), 3600e3),
   ];
-  guard(async () => { await applyRetention(); await drainDeletions(); })();
+  guard(housekeeping)();
   await new Promise((r) => server.listen(port, r));
   return {
     port: server.address().port,

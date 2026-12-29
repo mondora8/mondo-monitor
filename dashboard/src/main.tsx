@@ -5,7 +5,7 @@ import { QueryClient, QueryClientProvider, useQuery } from '@tanstack/react-quer
 import { Bell, ChartNoAxesColumn, Images, LogOut, MapPin, ScrollText, Smartphone, Users, WifiOff } from 'lucide-react';
 import '@fontsource-variable/schibsted-grotesk';
 import './index.css';
-import { ApiError, connect, get, login, logout, refresh, setSignedOutHandler, type Admin, type Notice } from './api';
+import { ApiError, connect, get, login, logout, refresh, setSignedOutHandler, setup, type Admin, type Notice } from './api';
 import { Logo, Me } from './ui';
 import { DeviceDetail, DeviceList } from './pages/devices';
 import { Activity } from './pages/activity';
@@ -36,6 +36,38 @@ function Login({ onDone }: { onDone: (a: Admin) => void }) {
         <label className="mt-4 block font-medium">Password<input name="password" type="password" required autoComplete="current-password" className="field mt-1.5" /></label>
         {err && <p role="alert" className="mt-4 text-bad">{err}</p>}
         <button className="btn btn-primary mt-6 w-full" disabled={busy}>{busy ? 'Signing in…' : 'Sign in'}</button>
+      </form>
+    </main>
+  );
+}
+
+/** First run only. The secret sits after the #, which browsers never send to a server or its logs. */
+function Setup({ onDone }: { onDone: (a: Admin) => void }) {
+  const [err, setErr] = useState(''), [busy, setBusy] = useState(false);
+  const submit = async (e: FormEvent<HTMLFormElement>) => {
+    e.preventDefault();
+    const f = new FormData(e.currentTarget), v = (k: string) => String(f.get(k));
+    if (v('password') !== v('again')) { setErr('The two passwords are different.'); return; }
+    setBusy(true); setErr('');
+    try {
+      const a = await setup({ token: location.hash.slice(1), name: v('name'), email: v('email'), password: v('password') });
+      history.replaceState(null, '', '/');
+      onDone(a);
+    } catch (x: any) { setErr(x.message.replace(/^password: /, 'Password: ')); setBusy(false); }
+  };
+  return (
+    <main className="grid min-h-dvh place-items-center p-4">
+      <form onSubmit={submit} className="card w-full max-w-sm p-7">
+        <Logo size={48} />
+        <h1 className="mt-4 text-2xl font-semibold tracking-tight">Create the owner account</h1>
+        <p className="mt-1 text-muted">The owner sees everything and can add other people. This page works once.</p>
+        <label className="mt-6 block font-medium">Your name<input name="name" required maxLength={100} autoComplete="name" className="field mt-1.5" /></label>
+        <label className="mt-4 block font-medium">Email<input name="email" type="email" required autoComplete="username" className="field mt-1.5" /></label>
+        <label className="mt-4 block font-medium">Password<input name="password" type="password" required minLength={12} autoComplete="new-password" aria-describedby="pw-hint" className="field mt-1.5" /></label>
+        <p id="pw-hint" className="mt-1 text-sm text-muted">At least 12 characters.</p>
+        <label className="mt-4 block font-medium">Password again<input name="again" type="password" required autoComplete="new-password" className="field mt-1.5" /></label>
+        {err && <p role="alert" className="mt-4 text-bad">{err}</p>}
+        <button className="btn btn-primary mt-6 w-full" disabled={busy}>{busy ? 'Creating account…' : 'Create account'}</button>
       </form>
     </main>
   );
@@ -141,6 +173,7 @@ function App() {
   useEffect(() => { setSignedOutHandler(() => { client.clear(); setMe(null); }); start(); }, [start]);
   if (err) return <main className="grid min-h-dvh place-items-center p-6 text-center"><div><p>{err}</p><button className="btn mt-4" onClick={start}>Try again</button></div></main>;
   if (me === undefined) return null;
+  if (!me && location.pathname === '/setup') return <Setup onDone={setMe} />;
   if (!me) return <Login onDone={setMe} />;
   return <Shell me={me} onSignOut={async () => { await logout(); client.clear(); sessionStorage.clear(); setMe(null); }} />;
 }

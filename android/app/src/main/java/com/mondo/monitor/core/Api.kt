@@ -87,10 +87,12 @@ class Api(private val store: Store, private val onRemoved: () -> Unit) {
 
     suspend fun enroll(server: String, body: JsonObject) = raw(server, "POST", "/enroll", body, null)
 
-    /** Straight to S3 with a signed link. No Mondo token goes along. */
-    suspend fun upload(url: String, body: RequestBody) = withContext(Dispatchers.IO) {
+    /** Straight to storage with a signed link and the headers it asks for. No Mondo token goes along. */
+    suspend fun upload(target: JsonObject, body: RequestBody) = withContext(Dispatchers.IO) {
         val client = http.newBuilder().writeTimeout(5, TimeUnit.MINUTES).readTimeout(2, TimeUnit.MINUTES).build()
-        client.newCall(Request.Builder().url(url).put(body).build()).execute().use {
+        val req = Request.Builder().url(target.str("url")!!).put(body)
+        (target["headers"] as? JsonObject)?.forEach { (k, v) -> req.header(k, v.jsonPrimitive.content) }
+        client.newCall(req.build()).execute().use {
             if (!it.isSuccessful) throw IOException("Storage answered ${it.code}")
         }
     }

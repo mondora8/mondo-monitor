@@ -49,6 +49,7 @@ function MemberForm({ onDone }: { onDone: () => void }) {
 
 const ACTION: Record<string, string> = {
   'login.success': 'Signed in', 'login.failed': 'Failed sign-in', 'password.changed': 'Changed password', 'user.created': 'Added a person', 'user.updated': 'Changed a person’s access',
+  'owner.created': 'Created the owner account',
   'user.deleted': 'Deleted a person', 'device.registered': 'Registered a device', 'device.updated': 'Changed device settings', 'device.sync_requested': 'Requested a sync', 'device.deleted': 'Removed a device',
   'device.unregistered': 'Unregistered from the phone', 'consent.granted': 'Agreed to monitoring', 'consent.changed': 'Changed consent', 'consent.withdrawn': 'Withdrew consent', 'data.deleted': 'Deleted data',
   'text.viewed': 'Viewed typed text', 'location.viewed': 'Viewed location', 'gallery.viewed': 'Viewed gallery', 'media.opened': 'Opened a photo or video', 'media.deleted': 'Deleted a photo or video',

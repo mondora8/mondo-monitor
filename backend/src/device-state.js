@@ -1,4 +1,4 @@
-import { FEATURES } from './config.js';
+import { config, FEATURES } from './config.js';
 import { one, q, tx } from './db.js';
 import { ApiError } from './errors.js';
 import { broadcast, sendToDevice } from './realtime.js';
@@ -36,25 +36,34 @@ export async function refreshMonitoring(deviceId, before) {
   return { ...d, monitoring: next };
 }
 
-/** `live` is true only for the WebSocket. A background HTTP sync is contact, not being online. */
+/**
+ * `live` is true for the WebSocket, and for a check-in that says when the next one comes (`nextSec`).
+ * Any other HTTP status is contact, not being online.
+ */
 export async function applyStatus(deviceId, s, live) {
+  // Android may run the next check-in late, so it gets half as long again before it counts as missed.
+  const grace = s.nextSec ? s.nextSec * 1.5 + 30 : null;
   const before = await one('select * from devices where id = $1', [deviceId]);
   if (!before) throw new ApiError(410, 'device_removed');
   await q(
     `update devices set battery = coalesce($2, battery), charging = coalesce($3, charging),
        permissions = coalesce($4, permissions), android_version = coalesce($5, android_version),
        app_version = coalesce($6, app_version), last_seen_at = now(),
-       online = online or $7, socket_seen_at = case when $7 then now() else socket_seen_at end
+       online = online or $7, socket_seen_at = case when $7 then now() else socket_seen_at end,
+       online_until = case when $7 then now() + make_interval(secs => $8) else online_until end
      where id = $1`,
-    [deviceId, s.battery, s.charging, s.permissions, s.androidVersion, s.appVersion, live]);
-  if (live && !before.online && before.socket_seen_at) await notify(deviceId, 'device_online');
+    [deviceId, s.battery, s.charging, s.permissions, s.androidVersion, s.appVersion, live, grace]);
+  const overdue = before.online && before.online_until && before.online_until < new Date();
+  // Nobody had a dashboard open to notice it was gone; report the gap now rather than never.
+  if (live && overdue) await notify(deviceId, 'device_offline');
+  if (live && (!before.online || overdue) && before.socket_seen_at) await notify(deviceId, 'device_online');
   await refreshMonitoring(deviceId, before);
   broadcast('devices', deviceId);
 }
 
 export async function sweepOffline(afterSec) {
   const rows = await q(`update devices set online = false
-     where online and socket_seen_at < now() - make_interval(secs => $1) returning id`, [afterSec]);
+     where online and coalesce(online_until, socket_seen_at + make_interval(secs => $1)) < now() returning id`, [afterSec]);
   for (const r of rows) {
     await notify(r.id, 'device_offline');
     broadcast('devices', r.id);
@@ -63,6 +72,7 @@ export async function sweepOffline(afterSec) {
 
 export const deviceConfig = (d) => ({
   locationIntervalSec: d.location_interval_sec, syncOriginalMedia: d.sync_original_media,
+  checkInSec: config.checkInSec, idleCheckInSec: config.idleCheckInSec,
 });
 export const pushConfig = (d) => sendToDevice(d.id, { type: 'config', config: deviceConfig(d) });
 

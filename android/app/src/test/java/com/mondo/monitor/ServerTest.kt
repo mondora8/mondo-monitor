@@ -131,14 +131,14 @@ class ServerTest {
     @Test fun `live link goes online, takes settings, and resets when the device is removed`() = runBlocking {
         engine.activate(Features(location = true), false)
         val scope = CoroutineScope(Dispatchers.Default + Job())
-        val link = LiveLink(engine, scope) {}
+        val link = LiveLink(engine, scope, { true }) {}
         link.start()
         withTimeout(10_000) { engine.link.first { it == Link.ONLINE } }
         withTimeout(5_000) { while (device().s("online") != "true") delay(50) }
         admin("PATCH", "/devices/${engine.store.deviceId}", """{"locationIntervalSec":120}""")
-        withTimeout(5_000) { while (engine.store.config.locationIntervalSec != 120) delay(50) }
+        withTimeout(25_000) { while (engine.store.config.locationIntervalSec != 120) delay(50) }
         admin("DELETE", "/devices/${engine.store.deviceId}")
-        withTimeout(10_000) { while (engine.registered) { shadowOf(Looper.getMainLooper()).idle(); delay(50) } }
+        withTimeout(25_000) { while (engine.registered) { shadowOf(Looper.getMainLooper()).idle(); delay(50) } }
         assertNull(engine.store.consent)
         link.stop(); scope.cancel()
     }

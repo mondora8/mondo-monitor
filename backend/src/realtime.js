@@ -1,7 +1,9 @@
 import { WebSocketServer } from 'ws';
 import { z } from 'zod';
 import { loadAdmin, loadDevice } from './auth.js';
+import { background } from './background.js';
 import { config } from './config.js';
+import { q } from './db.js';
 
 const admins = new Set();
 const devices = new Map(); // device id -> socket
@@ -11,6 +13,7 @@ const devices = new Map(); // device id -> socket
  * the role check runs. That way a viewer's socket cannot leak a location or message.
  */
 export function broadcast(topic, deviceId = null, extra = {}) {
+  if (config.checkInSec) return background(q('insert into changes (topic, device_id, extra) values ($1,$2,$3)', [topic, deviceId, extra]));
   const msg = JSON.stringify({ topic, deviceId, ...extra });
   for (const ws of admins) if (ws.readyState === ws.OPEN) ws.send(msg);
 }

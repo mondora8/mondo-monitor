@@ -25,8 +25,20 @@ export const config = {
   adminRefreshDays: int('ADMIN_REFRESH_DAYS', 7),
   deviceRefreshDays: int('DEVICE_REFRESH_DAYS', 180),
   trustProxy: int('TRUST_PROXY_HOPS', 1),
+  // Set on hosts such as Vercel where nothing may stay connected all day: phones then check in every
+  // CHECKIN_SEC while in use (IDLE_CHECKIN_SEC with the screen off), and dashboards ask for changes.
+  checkInSec: int('CHECKIN_SEC', 0),
+  idleCheckInSec: int('IDLE_CHECKIN_SEC', 1200),
+  cronSecret: process.env.CRON_SECRET || '',
+  // One-time secret for creating the first owner in the browser at /setup.
+  setupToken: process.env.SETUP_TOKEN || '',
+  // A Vercel Blob store is used when its token is present, S3 otherwise.
+  blob: Boolean(process.env.BLOB_READ_WRITE_TOKEN),
+  // 0 means no limit.
+  maxStorageBytes: int('MAX_STORAGE_MB', 0) * 1024 * 1024,
+  maxUploadsPerMonth: int('MAX_UPLOADS_PER_MONTH', 0),
   s3: {
-    bucket: need('S3_BUCKET'),
+    bucket: process.env.BLOB_READ_WRITE_TOKEN ? '' : need('S3_BUCKET'),
     region: process.env.S3_REGION || 'us-east-1',
     endpoint: process.env.S3_ENDPOINT || undefined,
     publicEndpoint: process.env.S3_PUBLIC_ENDPOINT || process.env.S3_ENDPOINT || undefined,

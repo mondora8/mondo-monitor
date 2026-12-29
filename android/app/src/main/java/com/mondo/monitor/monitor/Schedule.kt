@@ -63,8 +63,14 @@ class SyncWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx, 
             engine.flushWithdrawal()
             if (engine.store.consent != null) {
                 Schedule.startService(applicationContext)
-                engine.reportStatus()
-                engine.sync()
+                // On a server with check-ins this is only the safety net for when Android held the service back.
+                if (!engine.checksIn) {
+                    engine.reportStatus()
+                    engine.sync()
+                } else if (engine.checkInDue()) {
+                    engine.sync()
+                    engine.reportStatus(engine.store.config.idleCheckInSec)
+                }
                 Schedule.media(applicationContext)
             }
             Result.success()

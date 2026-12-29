@@ -107,8 +107,8 @@ class MediaSync(private val engine: Engine) {
             m.taken?.let { put("takenAt", iso(it)) }
         })
         val id = init.str("id") ?: return // Already stored.
-        engine.api.upload(init["thumb"]!!.jsonObject.str("url")!!, thumb.toRequestBody("image/jpeg".toMediaType()))
-        (init["original"] as? JsonObject)?.let { engine.api.upload(it.str("url")!!, body(m, size)) }
+        engine.api.upload(init["thumb"]!!.jsonObject, thumb.toRequestBody("image/jpeg".toMediaType()))
+        (init["original"] as? JsonObject)?.let { engine.api.upload(it, body(m, size)) }
         engine.api.call("POST", "/media/$id/complete")
     }
 

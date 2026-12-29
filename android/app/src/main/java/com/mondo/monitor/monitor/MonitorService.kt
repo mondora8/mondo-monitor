@@ -4,8 +4,10 @@ import android.app.Notification
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.ServiceInfo
 import android.database.ContentObserver
 import android.net.ConnectivityManager
@@ -14,11 +16,13 @@ import android.os.Build
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
+import android.os.PowerManager
 import android.provider.MediaStore
 import androidx.core.app.NotificationChannelCompat
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.app.ServiceCompat
+import androidx.core.content.ContextCompat
 import com.mondo.monitor.R
 import com.mondo.monitor.core.Features
 import com.mondo.monitor.core.Monitoring
@@ -73,6 +77,10 @@ class MonitorService : Service() {
         override fun onAvailable(network: Network) = live.hurry()
     }
 
+    private val screenReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) { if (app.checksIn) live.hurry() }
+    }
+
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -120,20 +128,23 @@ class MonitorService : Service() {
         started = true
         tracker = LocationTracker(this) { l ->
             app.location(l.latitude, l.longitude, if (l.hasAccuracy()) l.accuracy else null, l.time)
-            push(collect = false)
+            // With check-ins, points travel in batches. They keep the time they were taken.
+            if (!app.checksIn) push(collect = false)
         }
-        live = LiveLink(app, scope) { push(collect = true); Schedule.media(this) }
+        val power = getSystemService(PowerManager::class.java)
+        live = LiveLink(app, scope, power::isInteractive) { push(collect = true); Schedule.media(this) }
         live.start()
         contentResolver.registerContentObserver(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, true, mediaObserver)
         contentResolver.registerContentObserver(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, true, mediaObserver)
         getSystemService(ConnectivityManager::class.java).registerDefaultNetworkCallback(networkCallback)
+        ContextCompat.registerReceiver(this, screenReceiver, IntentFilter(Intent.ACTION_SCREEN_ON).apply { addAction(Intent.ACTION_SCREEN_OFF) }, ContextCompat.RECEIVER_NOT_EXPORTED)
         scope.launch {
             var n = 0
             while (true) {
                 delay(30_000)
                 main.launch { refresh() }
                 live.sendStatus()
-                if (++n % 4 == 0) push(collect = true)
+                if (++n % 4 == 0 && !app.checksIn) push(collect = true)
             }
         }
         main.launch { app.changes.drop(1).collect { refresh() } }
@@ -153,7 +164,7 @@ class MonitorService : Service() {
         if (text != shown || gone) {
             shown = text
             getSystemService(NotificationManager::class.java).notify(NOTE_ID, notification())
-            live.sendStatus()
+            live.statusChanged()
         }
     }
 
@@ -174,6 +185,7 @@ class MonitorService : Service() {
         if (started) {
             tracker.stop()
             live.stop()
+            unregisterReceiver(screenReceiver)
             contentResolver.unregisterContentObserver(mediaObserver)
             getSystemService(ConnectivityManager::class.java).unregisterNetworkCallback(networkCallback)
         }

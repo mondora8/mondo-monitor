@@ -64,14 +64,58 @@ export async function login(email: string, password: string): Promise<Admin> {
   access = r.accessToken;
   return r.admin;
 }
+export async function setup(b: { token: string; email: string; name: string; password: string }): Promise<Admin> {
+  const r = await raw('POST', '/auth/setup', b);
+  access = r.accessToken;
+  return r.admin;
+}
 export async function logout() {
   await raw('POST', '/auth/logout').catch(() => {});
   access = null;
 }
 
 export type Push = { topic: string; deviceId: string | null; notificationType?: string; quiet?: boolean };
-/** Keeps a socket open, reconnecting with backoff. `onReady` also fires after each reconnect. */
+/** Live updates: over a WebSocket, or by asking every few seconds where the server's host has none. */
 export function connect(onPush: (p: Push) => void, onState: (live: boolean) => void) {
+  let stop = () => {}, stopped = false, timer = 0;
+  const choose = () => get<{ live: boolean }>('/settings').then(
+    (s) => { if (!stopped) stop = (s.live ? socket : poll)(onPush, onState); },
+    () => { if (!stopped) { onState(false); timer = window.setTimeout(choose, 5000); } },
+  );
+  choose();
+  return () => { stopped = true; clearTimeout(timer); stop(); };
+}
+
+const POLL_MS = 4000;
+/** Pauses while the tab is hidden, so a forgotten tab does not use up the server's plan. */
+function poll(onPush: (p: Push) => void, onState: (live: boolean) => void) {
+  let cursor: number | null = null, timer = 0, stopped = false, failures = 0;
+  const ask = async () => {
+    try {
+      const r = await get<{ cursor: number; changes: Push[] }>(`/changes${cursor === null ? '' : `?after=${cursor}`}`);
+      if (stopped) return;
+      // The first answer only marks the starting point; `onState` makes the pages load what came before it.
+      if (cursor === null || failures) onState(true);
+      cursor = r.cursor; failures = 0;
+      r.changes.forEach(onPush);
+    } catch {
+      if (stopped) return;
+      failures++;
+      onState(false);
+    }
+    if (!document.hidden) timer = window.setTimeout(ask, Math.min(POLL_MS * 2 ** failures, 60_000));
+  };
+  const visible = () => {
+    clearTimeout(timer);
+    if (!document.hidden) { cursor = null; ask(); }
+  };
+  document.addEventListener('visibilitychange', visible);
+  ask();
+  return () => { stopped = true; clearTimeout(timer); document.removeEventListener('visibilitychange', visible); };
+}
+
+/** Keeps a socket open, reconnecting with backoff. `onReady` also fires after each reconnect. */
+function socket(onPush: (p: Push) => void, onState: (live: boolean) => void) {
   let ws: WebSocket, stopped = false, delay = 1000, timer = 0;
   const open = () => {
     ws = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws`);

@@ -57,12 +57,28 @@ Debug builds may use `http://` for local testing. Release builds only accept `ht
 
 ## Put it online
 
-`docker-compose.yml` runs the app, PostgreSQL and Caddy (automatic HTTPS) on one server. The steps are at the top of the file. Any host that runs an always-on container also works. Serverless hosts do not: the WebSocket needs a process that stays up.
+`docker-compose.yml` runs the app, PostgreSQL and Caddy (automatic HTTPS) on one server. The steps are at the top of the file. Any host that runs an always-on container also works. This is the best setup: phones keep a live connection and the dashboard updates at once.
 
 - **S3**: a private bucket with "Block all public access" on. Give the server the rights in `docs/s3-policy.json`. No CORS setup is needed.
 - **Google Maps**: enable the Maps JavaScript API, create a key restricted to your dashboard's address, set `GOOGLE_MAPS_API_KEY`.
 - **Run one copy of the server.** Live updates are kept in memory, so a second copy would miss some of them.
 - **Back up `DATA_ENCRYPTION_KEY`** somewhere other than the database backups. Without it, names, locations and typed text cannot be read.
+
+### Hosting on Vercel
+
+`vercel.json` and `api/index.mjs` run the same server as a Vercel Function. A connection held open all day would use up a small plan, so in this mode:
+
+- phones check in every `CHECKIN_SEC` (60) while the screen is on and every `IDLE_CHECKIN_SEC` (1200) while it is off, and send what they collected with it. Location points keep the time they were taken;
+- a phone counts as offline when a check-in is half as long again overdue;
+- the dashboard asks for changes every 4 seconds while its tab is visible;
+- housekeeping (retention, second pass of deletions) runs once a day.
+
+1. Create a Vercel project from this repository.
+2. Under Storage, create a **private** Blob store and a Postgres database (Neon), and connect both to the project. That sets `BLOB_READ_WRITE_TOKEN` and `DATABASE_URL`.
+3. Add these variables for Production: `NODE_ENV=production` is set by Vercel itself; add `JWT_SECRET`, `DATA_ENCRYPTION_KEY`, `CRON_SECRET`, `SETUP_TOKEN` (random values), `CHECKIN_SEC=60`, and on a free plan `MAX_STORAGE_MB`, `MAX_UPLOADS_PER_MONTH` and `MAX_MEDIA_MB`.
+4. Deploy, then open `https://<your address>/setup#<SETUP_TOKEN>` and create the owner account. The link works once.
+
+Keep a copy of `DATA_ENCRYPTION_KEY` somewhere safe. Without it the stored data cannot be read. Vercel's free Hobby plan is for personal, non-commercial use.
 
 ## Tests
 

@@ -1,11 +1,12 @@
+import { timingSafeEqual } from 'node:crypto';
 import { Router } from 'express';
-import { rateLimit } from 'express-rate-limit';
 import { z } from 'zod';
 import { config } from '../config.js';
-import { one, q } from '../db.js';
-import { decrypt, encrypt, hashPassword, verifyPassword } from '../crypto.js';
+import { one, q, tx } from '../db.js';
+import { decrypt, encrypt, hashPassword, sha256, verifyPassword } from '../crypto.js';
 import { issueRefresh, requireRole, revokeFamily, rotateRefresh, signAccess } from '../auth.js';
 import { ApiError, notFound, parse } from '../errors.js';
+import { attempts } from '../rate-limit.js';
 import { audit } from '../records.js';
 
 export const auth = Router();
@@ -18,16 +19,11 @@ const cookie = {
 const setCookie = (res, token) => res.cookie(COOKIE, token, { ...cookie, maxAge: config.adminRefreshDays * 864e5 });
 const publicAdmin = (a) => ({ id: a.id, email: a.email, name: decrypt(a.name_enc), role: a.role });
 
-const limiter = (windowMs, limit, keyGenerator) => rateLimit({
-  windowMs, limit, standardHeaders: 'draft-7', legacyHeaders: false, skipSuccessfulRequests: true,
-  ...(keyGenerator && { keyGenerator }),
-  handler: (_q, res) => res.status(429).json({ error: 'too_many_attempts', message: 'Too many attempts. Wait 15 minutes and try again.' }),
-});
 const email = z.string().trim().toLowerCase().max(200).pipe(z.email());
 const password = z.string().min(12, 'use at least 12 characters').max(200);
 
-auth.post('/login', limiter(15 * 60e3, 30),
-  limiter(15 * 60e3, 10, (req) => `acct:${String(req.body?.email).trim().toLowerCase().slice(0, 200)}`),
+auth.post('/login', attempts('login-ip', 30),
+  attempts('login-account', 10, (req) => `acct:${String(req.body?.email).trim().toLowerCase().slice(0, 200)}`),
   async (req, res) => {
     const b = parse(z.object({ email, password: z.string().max(200) }), req.body);
     const a = await one('select * from admins where email = $1', [b.email]);
@@ -41,6 +37,24 @@ auth.post('/login', limiter(15 * 60e3, 30),
     setCookie(res, await issueRefresh('admin', a.id));
     res.json({ accessToken: signAccess('admin', a.id), admin: publicAdmin(a) });
   });
+
+/** Creates the first owner. Needs the secret from SETUP_TOKEN, and stops working once an account exists. */
+auth.post('/setup', attempts('setup', 10), async (req, res) => {
+  const b = parse(z.object({ token: z.string().max(200), email, name: z.string().trim().min(1).max(100), password }), req.body);
+  const same = config.setupToken && timingSafeEqual(Buffer.from(sha256(b.token)), Buffer.from(sha256(config.setupToken)));
+  if (!same) throw new ApiError(403, 'bad_setup_link', 'This setup link is not valid');
+  const hash = await hashPassword(b.password);
+  const a = await tx(async (c) => {
+    await q('select pg_advisory_xact_lock(727275)', [], c);
+    if (await one('select 1 from admins limit 1', [], c)) return null;
+    return one(`insert into admins (email, name_enc, password_hash, role, last_login_at) values ($1,$2,$3,'owner', now()) returning *`,
+      [b.email, encrypt(b.name), hash], c);
+  });
+  if (!a) throw new ApiError(409, 'already_set_up', 'The owner account already exists. Sign in instead.');
+  await audit(req, 'owner.created', { actor: { type: 'admin', id: a.id, label: a.email } });
+  setCookie(res, await issueRefresh('admin', a.id));
+  res.status(201).json({ accessToken: signAccess('admin', a.id), admin: publicAdmin(a) });
+});
 
 auth.post('/refresh', async (req, res) => {
   // A custom header cannot be sent cross-site without CORS approval, which this API never gives.
@@ -57,7 +71,7 @@ auth.post('/logout', async (req, res) => {
   res.clearCookie(COOKIE, cookie).status(204).end();
 });
 
-auth.post('/password', requireRole('viewer'), limiter(15 * 60e3, 10), async (req, res) => {
+auth.post('/password', requireRole('viewer'), attempts('password', 10), async (req, res) => {
   const b = parse(z.object({ current: z.string().max(200), next: password }), req.body);
   const a = await one('select * from admins where id = $1', [req.admin.id]);
   if (!await verifyPassword(b.current, a.password_hash)) throw new ApiError(400, 'bad_credentials', 'Current password is incorrect');

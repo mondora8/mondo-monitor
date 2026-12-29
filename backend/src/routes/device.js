@@ -1,9 +1,9 @@
 // Endpoints the phone calls. Everything collected passes a consent check here as well as on the phone.
 import { Router } from 'express';
-import { rateLimit } from 'express-rate-limit';
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import { APP_PACKAGE, config } from '../config.js';
+import { background } from '../background.js';
 import { one, q, tx } from '../db.js';
 import { encrypt, hashEnrollmentCode } from '../crypto.js';
 import { issueRefresh, requireDevice, rotateRefresh, signAccess } from '../auth.js';
@@ -11,6 +11,7 @@ import { ApiError, notFound, parse } from '../errors.js';
 import { audit, notify } from '../records.js';
 import { broadcast, dropDevice } from '../realtime.js';
 import { objectSize, queueDeletion, drainDeletions, uploadUrl } from '../storage.js';
+import { attempts } from '../rate-limit.js';
 import { redact } from '../redact.js';
 import { applyStatus, CATEGORIES, currentConsent, deleteData, deviceConfig, refreshMonitoring } from '../device-state.js';
 
@@ -27,13 +28,11 @@ const permissions = z.object({
 });
 export const statusSchema = z.object({
   battery: z.number().int().min(0).max(100).nullish(), charging: z.boolean().nullish(),
+  nextSec: z.number().int().min(15).max(7200).nullish(),
   permissions: permissions.nullish(), androidVersion: short(40).nullish(), appVersion: short(40).nullish(),
 });
 
-device.post('/enroll', rateLimit({
-  windowMs: 15 * 60e3, limit: 20, skipSuccessfulRequests: true,
-  handler: (_q, res) => res.status(429).json({ error: 'too_many_attempts', message: 'Too many attempts. Wait 15 minutes and try again.' }),
-}), async (req, res) => {
+device.post('/enroll', attempts('enroll', 20), async (req, res) => {
   const b = parse(z.object({
     code: short(40), manufacturer: short(80), model: short(80), androidVersion: short(40),
     sdkInt: z.number().int(), appVersion: short(40),
@@ -98,8 +97,11 @@ device.post('/consent/withdraw', async (req, res) => {
 });
 
 device.post('/status', async (req, res) => {
-  await applyStatus(req.device.id, parse(statusSchema, req.body), false);
-  res.json({ config: deviceConfig(req.device) });
+  const s = parse(statusSchema, req.body);
+  await applyStatus(req.device.id, s, Boolean(s.nextSec));
+  const sync = req.device.sync_requested_at && await one(`update devices set sync_requested_at = null
+     where id = $1 and sync_requested_at is not null returning 1`, [req.device.id]);
+  res.json({ config: deviceConfig(req.device), sync: Boolean(sync) });
 });
 
 const base = { id: z.uuid(), at: time };
@@ -184,17 +186,37 @@ async function needGallery(id) {
   if (!(await currentConsent(id))?.features.gallery) throw new ApiError(403, 'no_consent', 'Gallery sharing is off');
 }
 
+/** Keeps a small hosting plan from being overrun. The phone keeps the file and tries again later. */
+async function needRoom(d, b) {
+  if (!config.maxStorageBytes && !config.maxUploadsPerMonth) return;
+  if (await one('select 1 from media where device_id = $1 and client_id = $2', [d.id, b.clientId])) return;
+  const { used } = await one("select coalesce(sum(size_bytes) filter (where has_original), 0)::bigint + count(*) * 60000 as used from media");
+  const size = d.sync_original_media ? b.size : 0;
+  let full = config.maxStorageBytes && used + size + b.thumbSize > config.maxStorageBytes;
+  if (!full && config.maxUploadsPerMonth) {
+    full = !await one(`insert into upload_counts as u (month, n) values (date_trunc('month', now())::date, 1)
+       on conflict (month) do update set n = u.n + 1 where u.n < $1 returning n`, [config.maxUploadsPerMonth]);
+  }
+  if (!full) return;
+  if (!await one("select 1 from notifications where device_id = $1 and type = 'storage_full' and at > now() - interval '1 day'", [d.id])) {
+    await notify(d.id, 'storage_full');
+  }
+  throw new ApiError(409, 'storage_full', 'The server has no room for more photos or videos right now');
+}
+
 device.post('/media/init', async (req, res) => {
   const b = parse(mediaInit, req.body);
   const id = req.device.id;
   await needGallery(id);
   if (b.kind !== (b.mime.startsWith('image/') ? 'photo' : 'video')) throw new ApiError(400, 'invalid_request', 'kind and type disagree');
   if (b.size > config.maxMediaBytes) throw new ApiError(413, 'too_large', 'This file is larger than the server accepts');
+  await needRoom(req.device, b);
   const key = `devices/${id}/${randomUUID()}`;
+  const ext = b.mime.split('/')[1].replace(/[^a-z0-9]/gi, '').slice(0, 10) || 'bin';
   let m = await one(
     `insert into media (device_id, client_id, kind, mime, name_enc, size_bytes, width, height, duration_ms, taken_at, object_key, thumb_key, has_original)
      values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13) on conflict (device_id, client_id) do nothing returning *`,
-    [id, b.clientId, b.kind, b.mime, encrypt(b.name), b.size, b.width, b.height, b.durationMs, b.takenAt, `${key}/original`, `${key}/thumb.jpg`, req.device.sync_original_media]);
+    [id, b.clientId, b.kind, b.mime, encrypt(b.name), b.size, b.width, b.height, b.durationMs, b.takenAt, `${key}/original.${ext}`, `${key}/thumb.jpg`, req.device.sync_original_media]);
   if (!m) {
     // Interrupted upload: carry on with the same record. Size may differ if the file was edited meanwhile.
     m = await one(`update media set size_bytes = $3, mime = $4, has_original = $5 where device_id = $1 and client_id = $2 and status = 'pending' returning *`,
@@ -203,8 +225,8 @@ device.post('/media/init', async (req, res) => {
   }
   res.json({
     id: m.id,
-    thumb: { url: await uploadUrl(m.thumb_key, 'image/jpeg', b.thumbSize) },
-    original: m.has_original ? { url: await uploadUrl(m.object_key, m.mime, b.size) } : null,
+    thumb: await uploadUrl(m.thumb_key, 'image/jpeg', b.thumbSize),
+    original: m.has_original ? await uploadUrl(m.object_key, m.mime, b.size) : null,
   });
 });
 
@@ -230,7 +252,7 @@ device.post('/media/:id/complete', async (req, res) => {
     await notify(req.device.id, 'media_uploaded');
     broadcast('gallery', req.device.id);
   } else {
-    drainDeletions().catch((e) => console.error(e));
+    background(drainDeletions());
   }
   res.json({ ok: Boolean(ready) });
 });
@@ -248,7 +270,7 @@ device.delete('/data', async (req, res) => {
   const category = parse(z.enum(['all', ...CATEGORIES]), req.query.category ?? 'all');
   await deleteData(req.device.id, category);
   await audit(req, 'data.deleted', { device: req.device.id, detail: { category, by: 'device' } });
-  drainDeletions().catch((e) => console.error(e));
+  background(drainDeletions());
   res.status(204).end();
 });
 
@@ -263,7 +285,7 @@ device.post('/unregister', async (req, res) => {
   await q('delete from devices where id = $1', [id]);
   await audit(req, 'device.unregistered', { device: id });
   dropDevice(id);
-  drainDeletions().catch((e) => console.error(e));
+  background(drainDeletions());
   broadcast('devices', id);
   res.status(204).end();
 });

@@ -1,5 +1,6 @@
 import pg from 'pg';
 import { readdir, readFile } from 'node:fs/promises';
+import { attachDatabasePool } from '@vercel/functions';
 import { config } from './config.js';
 
 // Keep SQL dates as 'YYYY-MM-DD' strings: a Date object would shift them by the server's zone.
@@ -9,8 +10,9 @@ pg.types.setTypeParser(20, Number);
 export const pool = new pg.Pool({
   connectionString: config.databaseUrl,
   ssl: config.databaseSsl ? { rejectUnauthorized: true } : undefined,
-  max: 15,
+  max: config.checkInSec ? 4 : 15,
 });
+if (process.env.VERCEL) attachDatabasePool(pool);
 pool.on('error', (e) => console.error('idle database client error', e.message));
 
 export const q = async (text, params, client = pool) => (await client.query(text, params)).rows;

@@ -30,12 +30,12 @@ export class DeviceClient {
   async upload(meta, bytes, thumb) {
     const init = await this.call('POST', '/media/init', { ...meta, size: bytes.length, thumbSize: thumb.length });
     if (init.done) return init;
-    const put = async (url, body, type) => {
-      const r = await fetch(url, { method: 'PUT', body, headers: { 'content-type': type } });
+    const put = async ({ url, headers }, body, type) => {
+      const r = await fetch(url, { method: 'PUT', body, headers: { 'content-type': type, ...headers } });
       if (!r.ok) throw new Error(`upload failed: ${r.status} ${await r.text()}`);
     };
-    await put(init.thumb.url, thumb, 'image/jpeg');
-    if (init.original) await put(init.original.url, bytes, meta.mime);
+    await put(init.thumb, thumb, 'image/jpeg');
+    if (init.original) await put(init.original, bytes, meta.mime);
     return { ...init, ...(await this.call('POST', `/media/${init.id}/complete`, {})) };
   }
   connect(onMessage = () => {}) {
@@ -50,5 +50,6 @@ export class DeviceClient {
       this.ws = ws;
     });
   }
+  checkIn(status, nextSec) { return this.call('POST', '/status', { ...status, nextSec }); }
   status(status) { this.ws.send(JSON.stringify({ type: 'status', status })); }
 }
